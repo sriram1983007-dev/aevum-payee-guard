@@ -1,0 +1,21 @@
+Aevum Payee Guard
+Copyright (c) 2026 Sriram Ramakrishnan. Licensed under the MIT License (see LICENSE).
+
+No third-party source code is copied into this repository. It depends on the following packages,
+installed from their registries at build or run time:
+
+Runtime (Python)
+- sra-riskgate (Apache License 2.0), https://github.com/sriram1983007-dev/sra-riskgate
+  The pre-sign payment checks, signed receipts, audit report and OWASP mapping. Released before this
+  challenge by the same author; used here unchanged, as a library.
+- eth-account (MIT), https://github.com/ethereum/eth-account
+- FastAPI (MIT), https://github.com/fastapi/fastapi
+- Uvicorn (BSD 3-Clause), https://github.com/encode/uvicorn
+
+Runtime (browser)
+- ethers.js 6.13.4 (MIT), https://github.com/ethers-io/ethers.js, loaded from cdnjs
+
+Build and test only (not distributed)
+- solc-js 0.8.28 (GPL-3.0), https://github.com/ethereum/solc-js, used only to compile the contract
+- ganache 7.9.2 (MIT), https://github.com/trufflesuite/ganache, local test chain
+- pytest (MIT), https://github.com/pytest-dev/pytest

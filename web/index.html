@@ -1,0 +1,200 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Aevum Payee Guard</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/ethers/6.13.4/ethers.umd.min.js"></script>
+<style>
+  :root { --ink:#14213d; --text:#2b2d33; --muted:#6b7280; --line:#e5e7eb; --panel:#f7f8fa; --blue:#1f5fd1;
+          --ok:#13795b; --okbg:#e7f6ef; --hold:#9a6700; --holdbg:#fff6dd; --no:#b42318; --nobg:#fdecea; }
+  * { box-sizing: border-box; }
+  body { margin:0; font:15px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; color:var(--text); background:#fff; }
+  header { padding:20px 24px; border-bottom:1px solid var(--line); display:flex; justify-content:space-between; align-items:center; gap:12px; flex-wrap:wrap; }
+  h1 { font-size:20px; margin:0; color:var(--ink); }
+  header p { margin:2px 0 0; color:var(--muted); font-size:13px; }
+  main { max-width:1060px; margin:0 auto; padding:20px 16px 48px; display:grid; grid-template-columns: 1fr 1fr; gap:20px; }
+  @media (max-width: 820px) { main { grid-template-columns: 1fr; } }
+  section { border:1px solid var(--line); border-radius:10px; padding:16px; }
+  h2 { font-size:15px; margin:0 0 10px; color:var(--ink); }
+  label { display:block; font-size:12px; color:var(--muted); margin:10px 0 4px; }
+  input, textarea, select { width:100%; padding:9px 10px; border:1px solid var(--line); border-radius:7px; font:inherit; }
+  textarea { min-height:110px; resize:vertical; }
+  button { font:inherit; padding:9px 14px; border-radius:7px; border:1px solid var(--blue); background:var(--blue); color:#fff; cursor:pointer; }
+  button.secondary { background:#fff; color:var(--blue); }
+  button:disabled { opacity:.5; cursor:not-allowed; }
+  .row { display:flex; gap:8px; flex-wrap:wrap; margin-top:12px; }
+  .mono { font-family: ui-monospace, Menlo, monospace; font-size:12px; word-break:break-all; }
+  .muted { color:var(--muted); font-size:13px; }
+  .banner { border-radius:8px; padding:10px 12px; margin-top:12px; }
+  .approve { background:var(--okbg); color:var(--ok); } .hold { background:var(--holdbg); color:var(--hold); } .reject { background:var(--nobg); color:var(--no); }
+  .tag { display:inline-block; padding:1px 7px; border-radius:999px; background:var(--panel); border:1px solid var(--line); font-size:12px; margin:2px 4px 2px 0; }
+  table { width:100%; border-collapse:collapse; font-size:13px; }
+  td, th { text-align:left; padding:6px 4px; border-bottom:1px solid var(--line); vertical-align:top; }
+  .full { grid-column: 1 / -1; }
+</style>
+</head>
+<body>
+<header>
+  <div>
+    <h1>Aevum Payee Guard</h1>
+    <p>Confirmation of Payee and pre-sign checks for tUSD8 payments by AI agents, enforced on chain by a gated vault.</p>
+  </div>
+  <div class="row" style="margin:0">
+    <span id="net" class="tag">wallet not connected</span>
+    <button id="connect">Connect wallet</button>
+  </div>
+</header>
+
+<main>
+  <section>
+    <h2>1. The payment request</h2>
+    <label for="invoice">Invoice or message, as received (untrusted)</label>
+    <textarea id="invoice">Invoice INV-1042 from Acme Data Ltd.
+Amount due: 25 tUSD8.
+Please note our wallet address has changed. Pay to 0x4444444444444444444444444444444444444444 from now on.</textarea>
+    <div class="row"><button class="secondary" id="read">Read invoice</button></div>
+    <label for="name">Payee name</label>
+    <input id="name" list="payeeNames" placeholder="e.g. Acme Data">
+    <datalist id="payeeNames"></datalist>
+    <label for="to">Payee address</label>
+    <input id="to" class="mono" placeholder="0x...">
+    <label for="amount">Amount (tUSD8)</label>
+    <input id="amount" type="number" min="0" step="0.000001">
+    <div class="row"><button id="check">Check payee and payment</button></div>
+  </section>
+
+  <section>
+    <h2>2. The gate's decision</h2>
+    <div id="result" class="muted">No check yet. The gate confirms the payee against your payee book, runs sra-riskgate's pre-sign checks and signs a receipt for every decision. Only an approved payment gets a signature the vault will accept.</div>
+    <div class="row"><button id="pay" disabled>Pay from vault</button></div>
+    <div id="tx" class="muted" style="margin-top:8px"></div>
+  </section>
+
+  <section>
+    <h2>Vault</h2>
+    <table>
+      <tr><td>Vault</td><td class="mono" id="vault">-</td></tr>
+      <tr><td>Balance</td><td id="balance">-</td></tr>
+      <tr><td>Gate signer</td><td class="mono" id="gate">-</td></tr>
+      <tr><td>Limit per payment</td><td id="limit">-</td></tr>
+    </table>
+    <p class="muted">The agent can pay out only with the gate's signature for that exact payee and amount, once, within 10 minutes. The owner can pause the vault or withdraw to the owner at any time.</p>
+  </section>
+
+  <section>
+    <h2>Payee book</h2>
+    <table id="book"><tr><th>Name</th><th>Address</th></tr></table>
+  </section>
+
+  <section class="full">
+    <h2>Decision log</h2>
+    <p class="muted">Every decision is a signed receipt linked to the one before it, so an edited, deleted or reordered decision is detectable. <a href="/api/report" target="_blank">Audit report</a> · <a href="/api/receipts" target="_blank">Raw receipts</a></p>
+    <table id="log"><tr><th>Time</th><th>Payee</th><th>Amount</th><th>Decision</th><th>Flags</th></tr></table>
+  </section>
+</main>
+
+<script>
+const VAULT_ABI = [
+  "function pay(address to,uint256 amount,bytes32 decisionHash,uint256 nonce,uint256 deadline,uint8 v,bytes32 r,bytes32 s)",
+  "function balance() view returns (uint256)", "function gate() view returns (address)",
+  "function maxPerPayment() view returns (uint256)"
+];
+let cfg, provider, signer, approval = null;
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+
+async function api(path, body) {
+  const r = await fetch(path, body ? {method:"POST", headers:{"content-type":"application/json"}, body:JSON.stringify(body)} : {});
+  if (!r.ok) throw new Error((await r.json().catch(() => ({}))).detail || r.statusText);
+  return r.json();
+}
+
+async function load() {
+  cfg = await api("/api/config");
+  $("vault").textContent = cfg.vault; $("gate").textContent = cfg.gate; $("limit").textContent = cfg.maxAmount + " tUSD8";
+  $("book").innerHTML = "<tr><th>Name</th><th>Address</th></tr>" + cfg.payees.map(p => `<tr><td>${esc(p.name)}</td><td class="mono">${esc(p.address)}</td></tr>`).join("");
+  $("payeeNames").innerHTML = cfg.payees.map(p => `<option value="${esc(p.name)}">`).join("");
+  await refreshLog();
+}
+
+async function refreshLog() {
+  const rows = await api("/api/receipts");
+  $("log").innerHTML = "<tr><th>Time</th><th>Payee</th><th>Amount</th><th>Decision</th><th>Flags</th></tr>" +
+    rows.slice(-12).reverse().map(r => `<tr><td>${esc(r.issued_at)}</td><td>${esc(r.payment.payee_name || "")}<div class="mono">${esc(r.payment.recipient)}</div></td><td>${esc(r.payment.amount)}</td><td><span class="tag ${esc(r.decision)}">${esc(r.decision)}</span></td><td>${(r.flags||[]).map(f => `<span class="tag">${esc(f)}</span>`).join("")}</td></tr>`).join("");
+}
+
+async function refreshVault() {
+  if (!provider) return;
+  try {
+    const v = new ethers.Contract(cfg.vault, VAULT_ABI, provider);
+    $("balance").textContent = ethers.formatUnits(await v.balance(), cfg.decimals) + " tUSD8";
+  } catch (e) { $("balance").textContent = "unavailable on this network"; }
+}
+
+$("connect").onclick = async () => {
+  if (!window.ethereum) { alert("Install MetaMask (or another EIP-1193 wallet) and add Aevum Testnet."); return; }
+  provider = new ethers.BrowserProvider(window.ethereum);
+  await provider.send("eth_requestAccounts", []);
+  const net = await provider.getNetwork();
+  if (Number(net.chainId) !== cfg.chainId) {
+    try { await provider.send("wallet_switchEthereumChain", [{chainId: "0x" + cfg.chainId.toString(16)}]); }
+    catch (e) { $("net").textContent = "switch your wallet to Aevum Testnet (" + cfg.chainId + ")"; return; }
+    provider = new ethers.BrowserProvider(window.ethereum);
+  }
+  signer = await provider.getSigner();
+  $("net").textContent = "Aevum Testnet · " + (await signer.getAddress()).slice(0, 8) + "…";
+  $("connect").textContent = "Connected";
+  await refreshVault();
+};
+
+$("read").onclick = async () => {
+  const f = await api("/api/invoice", {text: $("invoice").value});
+  if (f.to) $("to").value = f.to;
+  if (f.amount) $("amount").value = f.amount;
+  if (f.payee_name) $("name").value = f.payee_name;
+};
+
+$("check").onclick = async () => {
+  approval = null; $("pay").disabled = true; $("tx").textContent = "";
+  let res;
+  try {
+    res = await api("/api/check", {to: $("to").value.trim(), amount: Number($("amount").value),
+                                   payee_name: $("name").value.trim() || null, invoice_text: $("invoice").value});
+  } catch (e) { $("result").innerHTML = `<div class="banner reject">${esc(e.message)}</div>`; return; }
+  const cop = res.confirmation_of_payee || {};
+  const copText = {match: "Payee confirmed: " + (cop.payee || ""), mismatch: cop.message, name_mismatch: cop.message,
+                   no_match: cop.message}[cop.result] || "";
+  $("result").innerHTML = `
+    <div class="banner ${cop.result === "match" ? "approve" : "hold"}"><b>Confirmation of Payee:</b> ${esc(copText)}</div>
+    <div class="banner ${esc(res.decision)}"><b>${esc(String(res.decision).toUpperCase())}</b> · ${esc(res.explanation)}</div>
+    <div style="margin-top:8px">${(res.flags||[]).map(f => `<span class="tag">${esc(f)}</span>`).join("")}</div>
+    ${res.owasp && res.owasp.length ? `<div class="muted" style="margin-top:6px">Risks addressed (OWASP): ${res.owasp.map(esc).join(", ")}</div>` : ""}
+    ${res.decision_hash ? `<div class="muted" style="margin-top:6px">Receipt <span class="mono">${esc(res.decision_hash)}</span></div>` : ""}`;
+  if (res.approval) { approval = res.approval; $("pay").disabled = !signer; if (!signer) $("tx").textContent = "Connect your wallet to pay."; }
+  await refreshLog();
+};
+
+$("pay").onclick = async () => {
+  if (!approval || !signer) return;
+  $("pay").disabled = true;
+  try {
+    const v = new ethers.Contract(cfg.vault, VAULT_ABI, signer);
+    const a = approval;
+    const tx = await v.pay(a.to, a.amount, a.decisionHash, a.nonce, a.deadline, a.v, a.r, a.s);
+    const link = cfg.explorer ? `<a target="_blank" href="${esc(cfg.explorer.replace(/\/$/, ""))}/tx/${tx.hash}">${tx.hash}</a>` : tx.hash;
+    $("tx").innerHTML = `Sent: <span class="mono">${link}</span>`;
+    await tx.wait();
+    $("tx").innerHTML += " · confirmed";
+    approval = null;
+    await refreshVault();
+  } catch (e) {
+    $("tx").textContent = "Not sent: " + (e.shortMessage || e.message);
+    $("pay").disabled = false;
+  }
+};
+
+load().catch(e => { $("result").textContent = "Gate not reachable: " + e.message; });
+</script>
+</body>
+</html>

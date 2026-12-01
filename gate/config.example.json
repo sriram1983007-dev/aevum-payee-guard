@@ -1,0 +1,9 @@
+{
+  "vault": "0xYOUR_GATEDVAULT_ADDRESS_ON_AEVUM_TESTNET",
+  "max_amount": 100,
+  "explorer": "",
+  "payees": [
+    {"name": "Acme Data", "address": "0x2222222222222222222222222222222222222222"},
+    {"name": "Globex", "address": "0x3333333333333333333333333333333333333333"}
+  ]
+}
